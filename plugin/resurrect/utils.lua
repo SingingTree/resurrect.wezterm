@@ -131,10 +131,8 @@ local function parse_root(path)
 	return sep, root, path
 end
 
--- Probe-write check: attempts to create and immediately remove a temp file
--- inside path. More reliable than os.rename on Windows, where open handles
--- held by WezTerm itself cause os.rename(dir, dir) to return nil even when
--- the directory exists and is fully usable.
+-- Strict existence check: returns true only if path exists and is writable.
+-- Used for the final target directory.
 -- A unique suffix from tostring({}) (table address) avoids collisions across
 -- concurrent processes or calls.
 local function dir_is_accessible(path)
@@ -148,20 +146,39 @@ local function dir_is_accessible(path)
 	return false
 end
 
--- Ensure a single already-assembled path exists, creating it if necessary.
--- Returns false if the directory could not be created or verified.
----@param path string
----@return boolean
-local function mkdir_if_missing(path)
-	-- Probe-write is the primary existence check. os.rename is skipped because
-	-- it gives false negatives on Windows when WezTerm holds open handles,
-	-- which would cause shell_mkdir to be called on every startup for
-	-- directories that already exist, producing visible cmd.exe window flashes.
-	if dir_is_accessible(path) then
+-- Lenient existence check for intermediate path components.
+-- Also returns true on EACCES (errno 13), which indicates the directory exists
+-- but is protected (e.g. C:\Users on Windows, /home on Linux). These are
+-- well-known system directories that will never need to be created; we only
+-- need to confirm they are present before descending into them.
+-- Pragmatic assumption: errno 13 is consistent across POSIX and the Windows
+-- MSVC CRT in practice, though not a general guarantee of directory usability.
+local function dir_is_present(path)
+	local probe = path .. utils.separator .. ".resurrect_probe_" .. tostring({}):gsub("[^%w]", "")
+	local f, _, errno = io.open(probe, "w")
+	if f then
+		f:close()
+		os.remove(probe)
 		return true
 	end
+	return errno == 13
+end
+
+-- Ensure a single already-assembled path exists, creating it if necessary.
+-- is_intermediate: if true, use the lenient check (EACCES counts as present);
+-- if false (final target), use the strict check (must be writable).
+-- Returns false if the directory could not be created or verified.
+---@param path string
+---@param is_intermediate boolean
+---@return boolean
+local function mkdir_if_missing(path, is_intermediate)
+	local exists = is_intermediate and dir_is_present(path) or dir_is_accessible(path)
+	if exists then
+		return true
+	end
+	-- Directory does not exist; create it.
 	if shell_mkdir(path) then
-		-- Post-verify: confirm the directory is actually usable after creation.
+		-- Post-verify with strict check: the target must be writable after creation.
 		return dir_is_accessible(path)
 	end
 	return false
@@ -176,8 +193,12 @@ end
 ---@return boolean success
 function utils.ensure_folder_exists(path)
 	local sep, root, stripped = parse_root(path)
-	local current = root
+	local parts = {}
 	for part in string.gmatch(stripped, "[^" .. sep .. "]+") do
+		table.insert(parts, part)
+	end
+	local current = root
+	for i, part in ipairs(parts) do
 		if current == "" then
 			current = part
 		elseif current:sub(-1) == sep then
@@ -185,7 +206,9 @@ function utils.ensure_folder_exists(path)
 		else
 			current = current .. sep .. part
 		end
-		if not mkdir_if_missing(current) then
+		-- Intermediate components only need to exist; the final target must be
+		-- writable (since state files will be created inside it).
+		if not mkdir_if_missing(current, i < #parts) then
 			return false
 		end
 	end

@@ -126,6 +126,39 @@ describe("utils.ensure_folder_exists", function()
     assert.is_true(dir_exists(rel_nested))
   end)
 
+  -- Non-Windows: exercises the EACCES (errno 13) branch of dir_is_present,
+  -- which is used for intermediate path components. Protected system directories
+  -- like /home or C:\Users trigger this path on real startups.
+  -- On Windows the equivalent (C:\Users) cannot be tested portably without a
+  -- live system directory, so that branch is covered by inspection only.
+  if not utils.is_windows then
+    it("traverses a non-writable intermediate directory via EACCES heuristic", function()
+      local target = test_base .. sep .. "target"
+      -- Create test_base and target first so both exist.
+      assert.is_true(utils.ensure_folder_exists(target))
+      -- Make test_base non-writable: probe writes into it should return EACCES.
+      os.execute("chmod 555 '" .. test_base .. "'")
+      -- Guard: if chmod had no effect (running as root or ACL override) the
+      -- EACCES branch cannot be triggered. Mark pending rather than asserting
+      -- behaviour that the environment cannot reproduce.
+      local guard = io.open(test_base .. sep .. ".write_guard", "w")
+      if guard then
+        guard:close()
+        os.remove(test_base .. sep .. ".write_guard")
+        os.execute("chmod 755 '" .. test_base .. "'")
+        pending("chmod 555 had no effect (root or ACL override); skipping EACCES test")
+        return
+      end
+      -- test_base is an intermediate component; dir_is_present should accept it
+      -- via EACCES without falling through to shell_mkdir. target is the final
+      -- component and remains writable, so the strict dir_is_accessible passes.
+      local ok = utils.ensure_folder_exists(target)
+      -- Restore before asserting so after_each cleanup succeeds.
+      os.execute("chmod 755 '" .. test_base .. "'")
+      assert.is_true(ok)
+    end)
+  end
+
   -- Windows-only path form tests.
   -- UNC paths (\\server\share\...) are not tested: the server and share
   -- components cannot be created via mkdir, so a meaningful test would require
