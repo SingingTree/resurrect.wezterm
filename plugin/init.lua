@@ -11,7 +11,9 @@ local function init()
 	-- enable_sub_modules()
 	local opts = {
 		auto = true,
-		keywords = { "github", "SingingTree", "resurrect", "wezterm" },
+		-- Every keyword must appear in the plugin cache directory name, which is derived from the
+		-- URL the plugin was loaded from; naming the host or owner breaks loading from file://.
+		keywords = { "resurrect", "wezterm" },
 	}
 	local plugin_path = dev.setup(opts)
 
