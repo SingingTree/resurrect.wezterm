@@ -1,5 +1,6 @@
 local wezterm = require("wezterm") --[[@as Wezterm]] --- this type cast invokes the LSP module for Wezterm
 local utils = require("resurrect.utils")
+local agent_session = require("resurrect.agent_session")
 
 ---@class pane_tree_module
 ---@field max_nlines integer
@@ -8,7 +9,7 @@ pub.max_nlines = 3500
 
 ---@alias Pane any
 ---@alias PaneInformation {left: integer, top: integer, height: integer, width: integer}
----@alias pane_tree {left: integer, top: integer, height: integer, width: integer, bottom: pane_tree?, right: pane_tree?, text: string, cwd: string, domain?: string, process?: local_process_info?, pane: Pane?, is_active: boolean, is_zoomed: boolean, alt_screen_active: boolean}
+---@alias pane_tree {left: integer, top: integer, height: integer, width: integer, bottom: pane_tree?, right: pane_tree?, text: string, cwd: string, domain?: string, process?: local_process_info?, pane: Pane?, is_active: boolean, is_zoomed: boolean, alt_screen_active: boolean, agent_session?: {kind: string, id: string}}
 ---@alias local_process_info {name: string, argv: string[], cwd: string, executable: string}
 
 ---compare function returns true if a is more left than b
@@ -96,6 +97,8 @@ local function insert_panes(root, panes)
 				end)
 			end
 		end
+
+		root.agent_session = agent_session.parse(root.pane:get_user_vars()[agent_session.USER_VAR])
 
 		if domain == "local" then
 			-- pane:inject_output() is unavailable for non-local domains,

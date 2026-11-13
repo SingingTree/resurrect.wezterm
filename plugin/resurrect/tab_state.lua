@@ -1,5 +1,6 @@
 local wezterm = require("wezterm") --[[@as Wezterm]] --- this type cast invokes the LSP module for Wezterm
 local pane_tree_mod = require("resurrect.pane_tree")
+local agent_session = require("resurrect.agent_session")
 local pub = {}
 
 ---Function used to split panes when mapping over the pane_tree
@@ -144,14 +145,34 @@ function pub.save_tab_action()
 	end)
 end
 
+-- The foreground process of a WSL pane, as seen from Windows, is the wslhost.exe or wsl.exe
+-- bridge with VM-specific handles in its argv; typing that argv into the restored shell runs
+-- garbage rather than the program that was open.
+local WSL_BRIDGES = { ["wslhost.exe"] = true, ["wsl.exe"] = true }
+
+---@param process local_process_info?
+---@return boolean
+local function is_relaunchable(process)
+	if not process or not process.argv or #process.argv == 0 or process.argv[1] == "" then
+		return false
+	end
+	return not WSL_BRIDGES[(process.name or ""):lower()]
+end
+
 --- Function to restore text or processes when restoring panes
 ---@param pane_tree pane_tree
 function pub.default_on_pane_restore(pane_tree)
 	local pane = pane_tree.pane
 
-	-- Spawn process if using alt screen, otherwise restore text
-	if pane_tree.alt_screen_active then
-		pane:send_text(wezterm.shell_join_args(pane_tree.process.argv) .. "\r\n")
+	-- A resumable agent session beats both scrollback and the raw process, which for an agent is
+	-- only the full-screen TUI with no record of which conversation it held.
+	local agent_argv = agent_session.resume_argv(pane_tree.agent_session)
+	if agent_argv then
+		pane:send_text(wezterm.shell_join_args(agent_argv) .. "\r")
+	elseif pane_tree.alt_screen_active then
+		if is_relaunchable(pane_tree.process) then
+			pane:send_text(wezterm.shell_join_args(pane_tree.process.argv) .. "\r\n")
+		end
 	elseif pane_tree.text then
 		pane:inject_output(pane_tree.text:gsub("%s+$", ""))
 	end
