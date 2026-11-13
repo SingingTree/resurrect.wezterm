@@ -6,6 +6,9 @@
 -- `cat` of an untrusted file, and the restore types the resulting command into a shell. So the
 -- id is checked against a strict per-kind pattern before it is saved and again before it is
 -- typed, and the command is built from fixed argv with only the id substituted.
+--
+-- Off by default: resuming means typing a command into a fresh shell at startup, which a user
+-- should opt into per agent with set_enabled.
 local pub = {}
 
 pub.USER_VAR = "agent_session"
@@ -37,8 +40,48 @@ local KINDS = {
 	},
 }
 
+---@type table<string, boolean>
+local enabled = {}
+
+---Choose which agents are saved and resumed, e.g. `{ claude = true, pi = true }`. Replaces any
+---earlier choice; kinds left out are disabled. Unknown kinds raise an error, so a misspelt name
+---cannot silently leave restore off.
+---@param kinds table<string, boolean>
+function pub.set_enabled(kinds)
+	if type(kinds) ~= "table" then
+		error("resurrect.agent_session.set_enabled: expected a table like { claude = true, pi = true }")
+	end
+	local next_enabled = {}
+	for kind, on in pairs(kinds) do
+		if not KINDS[kind] then
+			local known = {}
+			for k in pairs(KINDS) do
+				known[#known + 1] = k
+			end
+			table.sort(known)
+			error(
+				"resurrect.agent_session.set_enabled: unknown agent '"
+					.. tostring(kind)
+					.. "' (known: "
+					.. table.concat(known, ", ")
+					.. ")"
+			)
+		end
+		next_enabled[kind] = on == true
+	end
+	enabled = next_enabled
+end
+
+---@param kind string
+---@return boolean
+function pub.is_enabled(kind)
+	return enabled[kind] == true
+end
+
 ---Parse and validate a published value. Returns nil for anything that is not a known kind with
----a well-formed id, including the empty string an agent publishes when it exits.
+---a well-formed id, including the empty string an agent publishes when it exits, and for
+---kinds that are not enabled. Gating here covers both directions: a disabled agent's id is
+---never saved, and a saved id is never resumed after its agent is disabled.
 ---@param raw string?
 ---@return {kind: string, id: string}?
 function pub.parse(raw)
@@ -47,7 +90,7 @@ function pub.parse(raw)
 	end
 	local kind, id = raw:match("^(%l+)|(.+)$")
 	local spec = kind and KINDS[kind]
-	if not spec or not spec.valid(id) then
+	if not spec or not enabled[kind] or not spec.valid(id) then
 		return nil
 	end
 	return { kind = kind, id = id }

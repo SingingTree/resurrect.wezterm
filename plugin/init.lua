@@ -25,6 +25,7 @@ local function init()
 	pub.tab_state = require("resurrect.tab_state")
 	pub.fuzzy_loader = require("resurrect.fuzzy_loader")
 	pub.state_manager = require("resurrect.state_manager")
+	pub.agent_session = require("resurrect.agent_session")
 end
 
 init()
