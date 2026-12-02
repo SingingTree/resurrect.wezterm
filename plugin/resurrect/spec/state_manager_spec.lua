@@ -6,6 +6,10 @@ end
 local wezterm_stub = {
   target_triple = is_windows() and "x86_64-pc-windows-msvc" or "x86_64-unknown-linux-gnu",
   emit = function() end,
+  log_warn = function() end,
+  mux = {
+    set_active_workspace = function() end,
+  },
 }
 _G.wezterm = wezterm_stub
 package.preload["wezterm"] = function()
@@ -15,6 +19,18 @@ end
 -- Stub file_io and capture the path passed to load_json so we can assert
 -- on what get_file_path (a local function) actually produced.
 local last_load_path
+local fake_files = {}
+local restored
+package.preload["resurrect.workspace_state"] = function()
+  return {
+    restore_workspace = function()
+      restored = last_load_path
+    end,
+  }
+end
+package.preload["resurrect.tab_state"] = function()
+  return { default_on_pane_restore = function() end }
+end
 package.preload["resurrect.file_io"] = function()
   return {
     load_json = function(path)
@@ -23,6 +39,12 @@ package.preload["resurrect.file_io"] = function()
     end,
     write_state = function() end,
     write_file = function() end,
+    read_file = function(path)
+      if fake_files[path] == nil then
+        return false, "Could not open file: " .. path
+      end
+      return true, fake_files[path]
+    end,
   }
 end
 
@@ -71,5 +93,41 @@ describe("state_manager path construction (via load_state)", function()
       base .. sep .. "window" .. sep .. "name+with+reserved+chars+and+slashes.json",
       last_load_path
     )
+  end)
+end)
+
+describe("resurrect_on_gui_startup", function()
+  local current = base .. sep .. "current_state"
+  local default_json = base .. sep .. "workspace" .. sep .. "default.json"
+
+  before_each(function()
+    fake_files = {}
+    restored = nil
+    last_load_path = nil
+    state_manager.save_state_dir = base
+  end)
+
+  it("restores the workspace named in current_state, with LF or CRLF", function()
+    for _, content in ipairs({ "default\nworkspace", "default\r\nworkspace" }) do
+      restored = nil
+      fake_files[current] = content
+      assert.is_true((state_manager.resurrect_on_gui_startup()))
+      assert.equals(default_json, restored)
+    end
+  end)
+
+  it("falls back to current_state.bak when current_state was zero-filled by a crash", function()
+    fake_files[current] = string.rep("\0", 18)
+    fake_files[current .. ".bak"] = "default\r\nworkspace"
+    assert.is_true((state_manager.resurrect_on_gui_startup()))
+    assert.equals(default_json, restored)
+  end)
+
+  it("fails visibly, without restoring, when neither copy is readable", function()
+    fake_files[current] = string.rep("\0", 18)
+    local ok, err = state_manager.resurrect_on_gui_startup()
+    assert.is_false(ok)
+    assert.matches("No readable current_state", err)
+    assert.is_nil(restored)
   end)
 end)

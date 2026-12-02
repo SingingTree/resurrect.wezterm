@@ -97,8 +97,27 @@ end
 ---@return string|nil
 function pub.write_current_state(name, type)
 	local file_path = pub.save_state_dir .. utils.separator .. "current_state"
-	local suc, err = file_io.write_file(file_path, string.format("%s\n%s", name, type))
+	local suc, err = file_io.write_file_with_backup(file_path, string.format("%s\n%s", name, type))
 	return suc, err
+end
+
+local current_state_types = { workspace = true, window = true, tab = true }
+
+---Parses a current_state file, rejecting content a crash could leave behind
+---(an empty file, or one zero-filled to its original length).
+---@param file_path string
+---@return string|nil name
+---@return string|nil type
+local function read_current_state(file_path)
+	local suc, content = file_io.read_file(file_path)
+	if not suc or not content then
+		return nil, nil
+	end
+	local name, type = content:match("^([^\r\n]+)\r?\n([^\r\n]+)")
+	if not name or not current_state_types[type] or name:find("\0", 1, true) then
+		return nil, nil
+	end
+	return name, type
 end
 
 ---callback for resurrecting workspaces on startup
@@ -107,13 +126,16 @@ end
 function pub.resurrect_on_gui_startup()
 	local file_path = pub.save_state_dir .. utils.separator .. "current_state"
 	local suc, err = pcall(function()
-		local file = io.open(file_path, "r")
-		if not file then
-			error("Could not open file: " .. file_path)
+		local name, type = read_current_state(file_path)
+		if not name then
+			name, type = read_current_state(file_path .. ".bak")
+			if name then
+				wezterm.log_warn("resurrect: " .. file_path .. " is missing or corrupt; using its backup")
+			end
 		end
-		local name = file:read("*line")
-		local type = file:read("*line")
-		file:close()
+		if not name then
+			error("No readable current_state at " .. file_path .. " or its backup")
+		end
 		if type == "workspace" then
 			require("resurrect.workspace_state").restore_workspace(pub.load_state(name, type), {
 				spawn_in_workspace = true,
@@ -124,6 +146,9 @@ function pub.resurrect_on_gui_startup()
 			wezterm.mux.set_active_workspace(name)
 		end
 	end)
+	if not suc then
+		wezterm.log_warn("resurrect: nothing restored on startup: " .. tostring(err))
+	end
 	return suc, err
 end
 
@@ -132,6 +157,8 @@ function pub.delete_state(file_path)
 	wezterm.emit("resurrect.state_manager.delete_state.start", file_path)
 	local path = pub.save_state_dir .. file_path
 	local success = os.remove(path)
+	-- Without this, loading the deleted state would fall back to its backup.
+	os.remove(path .. ".bak")
 	if not success then
 		wezterm.emit("resurrect.error", "Failed to delete state: " .. path)
 		wezterm.log_error("Failed to delete state: " .. path)
