@@ -234,6 +234,22 @@ This will read a file which has been written by the
 at most `number` lines to the state.
 This can improve performance when saving and loading state.
 
+### Resuming Claude Code and pi sessions
+
+Resurrect can reopen the [Claude Code](https://code.claude.com) or pi session that a pane was
+running. This is off by default. Enable it per agent:
+
+```lua
+resurrect.agent_session.set_enabled({ claude = true, pi = true })
+```
+
+The agents also have to report their session to WezTerm. Install the reporters as described in
+[contrib/agent-session](contrib/agent-session/README.md); without them this setting has no effect.
+
+On restore, `claude --resume <id>` or `pi --session <file>` is typed into the pane's shell. This
+happens in `resurrect.tab_state.default_on_pane_restore`, so a custom `on_pane_restore` has to call
+it. Agents that are not enabled are neither saved nor resumed.
+
 ### save_state options
 
 `resurrect.state_manager.save_state(state, opt_name?)` takes an optional string argument,

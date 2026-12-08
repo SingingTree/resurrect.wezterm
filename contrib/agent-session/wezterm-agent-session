@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Publish which coding-agent session a terminal is running to WezTerm as the user var
+# `agent_session` ("kind|id"), so the resurrect plugin can resume it in the same pane after a
+# reboot. See ~/.wezterm.lua and resurrect.wezterm's plugin/resurrect/agent_session.lua.
+#
+#   wezterm-agent-session claude   Claude Code SessionStart hook; reads the hook JSON on stdin
+#   wezterm-agent-session clear    print the sequence that clears the var (fish prompt)
+#
+# Never writes to stdout in hook mode: SessionStart stdout is added to Claude's context.
+set -u
+
+osc() {
+    # One printf so the sequence lands in a single write and cannot interleave with TUI output.
+    printf '\e]1337;SetUserVar=agent_session=%s\a' "$(printf %s "$1" | base64 -w0)"
+}
+
+# Hooks run without a controlling terminal, so find the Claude process among our ancestors and
+# write to its terminal. Require both its stdin and stdout to be a pty: `claude -p` run by another
+# agent's tool has piped stdio, and must not overwrite the session of the agent that ran it.
+claude_tty() {
+    local pid=$PPID comm
+    while [ "${pid:-0}" -gt 1 ]; do
+        comm=$(cat "/proc/$pid/comm" 2>/dev/null) || return 1
+        if [ "$comm" = claude ]; then
+            local in out
+            in=$(readlink "/proc/$pid/fd/0" 2>/dev/null)
+            out=$(readlink "/proc/$pid/fd/1" 2>/dev/null)
+            [[ $in == /dev/pts/* && $in == "$out" ]] || return 1
+            printf %s "$out"
+            return 0
+        fi
+        pid=$(awk '/^PPid:/ {print $2}' "/proc/$pid/status" 2>/dev/null)
+    done
+    return 1
+}
+
+case "${1:-}" in
+    claude)
+        id=$(jq -r '.session_id // empty' 2>/dev/null)
+        [[ $id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || exit 0
+        tty=$(claude_tty) || exit 0
+        osc "claude|$id" >"$tty" 2>/dev/null
+        exit 0
+        ;;
+    clear)
+        osc ""
+        ;;
+    *)
+        echo "usage: wezterm-agent-session claude | clear" >&2
+        exit 2
+        ;;
+esac
