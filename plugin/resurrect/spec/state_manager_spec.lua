@@ -96,6 +96,31 @@ describe("state_manager path construction (via load_state)", function()
   end)
 end)
 
+describe("save_state_dir trailing separators", function()
+  local real_remove = os.remove
+
+  after_each(function()
+    os.remove = real_remove
+    state_manager.save_state_dir = base
+  end)
+
+  for label, suffix in pairs({ none = "", one = sep, several = sep .. sep }) do
+    it("joins with exactly one separator when the directory ends with " .. label, function()
+      state_manager.save_state_dir = base .. suffix
+      state_manager.load_state("proj", "workspace")
+      assert.equals(base .. sep .. "workspace" .. sep .. "proj.json", last_load_path)
+
+      local removed = {}
+      os.remove = function(path)
+        removed[#removed + 1] = path
+        return true
+      end
+      state_manager.delete_state("workspace" .. sep .. "proj.json")
+      assert.same({ last_load_path, last_load_path .. ".bak" }, removed)
+    end)
+  end
+end)
+
 describe("resurrect_on_gui_startup", function()
   local current = base .. sep .. "current_state"
   local default_json = base .. sep .. "workspace" .. sep .. "default.json"

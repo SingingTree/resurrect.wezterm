@@ -4,6 +4,16 @@ local utils = require("resurrect.utils")
 
 local pub = {}
 
+---Joins a relative path onto save_state_dir with exactly one separator. Users may set the
+---directory with or without a trailing separator, so callers must not concatenate it directly.
+---@param relative string
+---@return string
+local function in_save_dir(relative)
+	local trailing = utils.is_windows and "[/\\]+$" or "/+$"
+	local dir = pub.save_state_dir:gsub(trailing, "")
+	return dir .. utils.separator .. relative
+end
+
 ---@param file_name string
 ---@param type string
 ---@param opt_name string?
@@ -12,12 +22,8 @@ local function get_file_path(file_name, type, opt_name)
 	if opt_name then
 		file_name = opt_name
 	end
-	return string.format(
-		"%s" .. utils.separator .. "%s" .. utils.separator .. "%s.json",
-		pub.save_state_dir,
-		type,
-		file_name:gsub("[" .. utils.separator .. ":%[%]?/]", "+")
-	)
+	local safe_name = file_name:gsub("[" .. utils.separator .. ":%[%]?/]", "+")
+	return in_save_dir(type .. utils.separator .. safe_name .. ".json")
 end
 
 ---save state to a file
@@ -96,7 +102,7 @@ end
 ---@return boolean
 ---@return string|nil
 function pub.write_current_state(name, type)
-	local file_path = pub.save_state_dir .. utils.separator .. "current_state"
+	local file_path = in_save_dir("current_state")
 	local suc, err = file_io.write_file_with_backup(file_path, string.format("%s\n%s", name, type))
 	return suc, err
 end
@@ -124,7 +130,7 @@ end
 ---@return boolean
 ---@return string|nil
 function pub.resurrect_on_gui_startup()
-	local file_path = pub.save_state_dir .. utils.separator .. "current_state"
+	local file_path = in_save_dir("current_state")
 	local suc, err = pcall(function()
 		local name, type = read_current_state(file_path)
 		if not name then
@@ -155,7 +161,7 @@ end
 ---@param file_path string
 function pub.delete_state(file_path)
 	wezterm.emit("resurrect.state_manager.delete_state.start", file_path)
-	local path = pub.save_state_dir .. file_path
+	local path = in_save_dir(file_path)
 	local success = os.remove(path)
 	-- Without this, loading the deleted state would fall back to its backup.
 	os.remove(path .. ".bak")
